@@ -4,6 +4,8 @@ let elements = {};
 let currentUser = '';
 let gameRef = null;
 let modalLocks = 0;
+let currentLeaderboardPeriod = 'all'; // 'all', 'daily', 'weekly'
+let currentLeaderboardBy = 'high_score';
 
 export function initUI(game) {
   gameRef = game || null;
@@ -15,6 +17,7 @@ export function initUI(game) {
   elements.lbModal = document.getElementById('leaderboard-modal');
   elements.lbClose = document.getElementById('leaderboard-close');
   elements.lbTabs = document.getElementById('leaderboard-tabs');
+  elements.lbPeriodTabs = document.getElementById('leaderboard-period-tabs');
   elements.lbBody = document.getElementById('leaderboard-body');
   // Start menu (touch/click friendly)
   elements.startMenu = document.getElementById('start-menu');
@@ -36,6 +39,8 @@ export function initUI(game) {
   elements.optButtonSize = document.getElementById('opt-button-size');
   elements.optDynamicStick = document.getElementById('opt-dynamic-stick');
   elements.optRenderScale = document.getElementById('opt-render-scale');
+  elements.optVolume = document.getElementById('opt-volume');
+  elements.volumeDisplay = document.getElementById('volume-display');
   elements.settingsClose = document.getElementById('settings-close');
   elements.settingsSave = document.getElementById('settings-save');
 
@@ -73,7 +78,9 @@ export function initUI(game) {
   });
 
   elements.lbBtn.addEventListener('click', async () => {
-    await openLeaderboard('high_score');
+    currentLeaderboardBy = 'high_score';
+    currentLeaderboardPeriod = 'all';
+    await openLeaderboard();
   });
   elements.lbClose.addEventListener('click', () => hide(elements.lbModal));
   // Click outside the card closes the leaderboard
@@ -86,11 +93,22 @@ export function initUI(game) {
       hide(elements.lbModal);
     }
   });
+  // Score type tabs (high_score / total_score)
   elements.lbTabs.addEventListener('click', async (e) => {
     const t = e.target.closest('[data-tab]');
     if (!t) return;
-    await openLeaderboard(t.dataset.tab);
+    currentLeaderboardBy = t.dataset.tab;
+    await openLeaderboard();
   });
+  // Period tabs (all / daily / weekly)
+  if (elements.lbPeriodTabs) {
+    elements.lbPeriodTabs.addEventListener('click', async (e) => {
+      const t = e.target.closest('[data-period]');
+      if (!t) return;
+      currentLeaderboardPeriod = t.dataset.period;
+      await openLeaderboard();
+    });
+  }
 
   // Start menu button handlers
   if (elements.startEasy) {
@@ -121,11 +139,24 @@ export function initUI(game) {
 
   // Settings modal behavior
   const saved = loadControlPrefs();
-  applyControlPrefs(saved);
+  applyControlPrefs(saved, game);
   elements.optLeftHanded.checked = !!saved.leftHanded;
   elements.optButtonSize.value = saved.btnSize || 'm';
   elements.optDynamicStick.checked = !!saved.dynamicStick;
   elements.optRenderScale.value = String(saved.renderScale || 1);
+  const initialVolume = saved.volume !== undefined ? saved.volume : 100;
+  elements.optVolume.value = initialVolume;
+  elements.volumeDisplay.textContent = `${initialVolume}%`;
+
+  // Live volume preview while dragging slider
+  elements.optVolume.addEventListener('input', () => {
+    const vol = parseInt(elements.optVolume.value, 10);
+    elements.volumeDisplay.textContent = `${vol}%`;
+    if (game && game.sfx) {
+      game.sfx.volume = vol / 100;
+    }
+  });
+
   elements.settingsClose.addEventListener('click', () => hide(elements.settingsModal));
   elements.settingsSave.addEventListener('click', () => {
     const prefs = {
@@ -133,9 +164,10 @@ export function initUI(game) {
       btnSize: elements.optButtonSize.value || 'm',
       dynamicStick: !!elements.optDynamicStick.checked,
       renderScale: clampRenderScale(parseFloat(elements.optRenderScale.value || '1')),
+      volume: parseInt(elements.optVolume.value, 10) || 100,
     };
     saveControlPrefs(prefs);
-    applyControlPrefs(prefs);
+    applyControlPrefs(prefs, game);
     // Notify main loop about control changes
     window.dispatchEvent(new CustomEvent('control-settings-change', { detail: prefs }));
     hide(elements.settingsModal);
@@ -254,34 +286,50 @@ export function initUI(game) {
   requestAnimationFrame(tickStateOverlay);
 }
 
-async function openLeaderboard(by) {
-  setActiveTab(by);
+async function openLeaderboard() {
+  setActiveTab(currentLeaderboardBy);
+  setActivePeriodTab(currentLeaderboardPeriod);
   elements.lbBody.innerHTML = '<div class="lb-row">Loading...</div>';
   show(elements.lbModal);
   try {
-    const { results } = await apiLeaderboard(by, 10);
-    renderLeaderboard(results);
+    const { results } = await apiLeaderboard(currentLeaderboardBy, 10, currentLeaderboardPeriod);
+    renderLeaderboard(results, currentLeaderboardBy, currentLeaderboardPeriod);
   } catch {
     elements.lbBody.innerHTML = '<div class="lb-row">Failed to load leaderboard</div>';
   }
 }
 
-function renderLeaderboard(rows) {
-  elements.lbBody.innerHTML = rows.map((r, i) => `
-    <div class="lb-row">
-      <div class="lb-rank">${i + 1}</div>
-      <div class="lb-name">@${escapeHtml(r.username)}</div>
-      <div class="lb-score">HS: ${r.high_score}</div>
-      <div class="lb-total">Total: ${r.total_score}</div>
-      <div class="lb-level">Lvl: ${r.highest_level}</div>
-      <div class="lb-runs">Runs: ${r.runs}</div>
-    </div>
-  `).join('');
+function renderLeaderboard(rows, by, period) {
+  const periodLabel = period === 'daily' ? ' (Today)' : period === 'weekly' ? ' (Week)' : '';
+  elements.lbBody.innerHTML = rows.length === 0
+    ? `<div class="lb-row">No scores yet${periodLabel}</div>`
+    : rows.map((r, i) => {
+        // Show the relevant score based on which tab is active
+        const mainScore = by === 'total_score' ? r.total_score : r.high_score;
+        const scoreLabel = by === 'total_score' ? 'Total' : 'HS';
+        return `
+          <div class="lb-row">
+            <div class="lb-rank">${i + 1}</div>
+            <div class="lb-name">@${escapeHtml(r.username)}</div>
+            <div class="lb-score">${scoreLabel}: ${mainScore}</div>
+            <div class="lb-total"></div>
+            <div class="lb-level">Lvl: ${r.highest_level}</div>
+            <div class="lb-runs">Runs: ${r.runs}</div>
+          </div>
+        `;
+      }).join('');
 }
 
 function setActiveTab(by) {
   for (const el of elements.lbTabs.querySelectorAll('[data-tab]')) {
     el.classList.toggle('active', el.dataset.tab === by);
+  }
+}
+
+function setActivePeriodTab(period) {
+  if (!elements.lbPeriodTabs) return;
+  for (const el of elements.lbPeriodTabs.querySelectorAll('[data-period]')) {
+    el.classList.toggle('active', el.dataset.period === period);
   }
 }
 
@@ -366,11 +414,16 @@ function saveControlPrefs(p) {
   try { localStorage.setItem('control_prefs', JSON.stringify(p || {})); } catch {}
 }
 
-function applyControlPrefs(p) {
+function applyControlPrefs(p, game) {
   document.body.classList.toggle('left-handed', !!p.leftHanded);
   document.body.classList.remove('btn-size-s', 'btn-size-l');
   if (p.btnSize === 's') document.body.classList.add('btn-size-s');
   if (p.btnSize === 'l') document.body.classList.add('btn-size-l');
+  // Apply volume to game audio
+  if (game && game.sfx) {
+    const vol = p.volume !== undefined ? p.volume : 100;
+    game.sfx.volume = vol / 100;
+  }
 }
 
 function clampRenderScale(x) {
