@@ -13,6 +13,14 @@ export class Player {
     this.maxAirJumps = 1; // enable double jump (1 extra in-air jump)
     this.airJumpsLeft = 1;
 
+    // Coyote time: grace period after leaving ground to still jump
+    this.coyoteTime = 0.08; // seconds
+    this.coyoteTimer = 0;
+
+    // Jump buffering: queue jump input before landing
+    this.jumpBufferTime = 0.1; // seconds
+    this.jumpBufferTimer = 0;
+
     this.maxHearts = 5;
     this.hearts = 5;
     this.invuln = 0; // seconds
@@ -49,15 +57,36 @@ export class Player {
     this.vel.x = move * this.speed * speedMul;
     if (move !== 0) this.lastDir = move;
 
-    // Jump + double jump
+    // Update jump buffer timer
     if (input.wasPressed('Space')) {
-      if (this.onGround) {
+      this.jumpBufferTimer = this.jumpBufferTime;
+    }
+    if (this.jumpBufferTimer > 0) {
+      this.jumpBufferTimer -= dt;
+    }
+
+    // Update coyote timer (counts down when not on ground)
+    if (this.onGround) {
+      this.coyoteTimer = this.coyoteTime;
+    } else {
+      if (this.coyoteTimer > 0) this.coyoteTimer -= dt;
+    }
+
+    // Jump + double jump with coyote time and jump buffering
+    const wantsJump = input.wasPressed('Space') || this.jumpBufferTimer > 0;
+    const canCoyoteJump = this.coyoteTimer > 0 && this.airJumpsLeft === this.maxAirJumps;
+
+    if (wantsJump) {
+      if (this.onGround || canCoyoteJump) {
         this.vel.y = this.jumpVel;
         this.onGround = false;
+        this.coyoteTimer = 0; // consume coyote time
+        this.jumpBufferTimer = 0; // consume buffer
         if (hooks && typeof hooks.onJump === 'function') hooks.onJump();
       } else if (this.airJumpsLeft > 0) {
         this.vel.y = this.jumpVel;
         this.airJumpsLeft -= 1;
+        this.jumpBufferTimer = 0; // consume buffer
         if (hooks && typeof hooks.onJump === 'function') hooks.onJump();
       }
     }

@@ -26,8 +26,9 @@ export async function apiSubmitRun({ username, score, levelReached, difficulty, 
   return res.json();
 }
 
-export async function apiLeaderboard(by = 'high_score', limit = 10) {
-  const res = await fetch(`/api/leaderboard?by=${encodeURIComponent(by)}&limit=${limit}`, { cache: 'no-store' });
+export async function apiLeaderboard(by = 'high_score', limit = 10, period = 'all') {
+  const params = new URLSearchParams({ by, limit: String(limit), period });
+  const res = await fetch(`/api/leaderboard?${params}`, { cache: 'no-store' });
   if (!res.ok) throw new Error('Leaderboard failed');
   return res.json();
 }

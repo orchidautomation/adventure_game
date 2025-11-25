@@ -4,6 +4,19 @@ export class Sfx {
     this.enabled = true;
     this.lastEnemyShootAt = 0;
     this.lastPlayerShootAt = 0;
+    this._volume = 1.0; // 0.0 to 1.0
+    this.masterGain = null;
+  }
+
+  get volume() {
+    return this._volume;
+  }
+
+  set volume(v) {
+    this._volume = Math.max(0, Math.min(1, v));
+    if (this.masterGain) {
+      this.masterGain.gain.setValueAtTime(this._volume, this.ctx.currentTime);
+    }
   }
 
   ensure() {
@@ -12,8 +25,17 @@ export class Sfx {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return null;
       this.ctx = new AC();
+      // Create master gain node for volume control
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.setValueAtTime(this._volume, this.ctx.currentTime);
+      this.masterGain.connect(this.ctx.destination);
     }
     return this.ctx;
+  }
+
+  getOutput() {
+    // Returns the node to connect sounds to (master gain or destination)
+    return this.masterGain || this.ctx.destination;
   }
 
   unlock() {
@@ -36,7 +58,7 @@ export class Sfx {
     g.gain.setValueAtTime(0.0001, t0);
     g.gain.linearRampToValueAtTime(Math.max(0.0001, volume), t0 + 0.01);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
-    o.connect(g).connect(ctx.destination);
+    o.connect(g).connect(this.getOutput());
     o.start(t0);
     o.stop(t0 + duration + 0.05);
   }
@@ -70,7 +92,7 @@ export class Sfx {
     g.gain.setValueAtTime(0.0001, start);
     g.gain.linearRampToValueAtTime(0.13, start + 0.01);
     g.gain.exponentialRampToValueAtTime(0.0001, start + duration);
-    o.connect(g).connect(ctx.destination);
+    o.connect(g).connect(this.getOutput());
     o.start(start);
     o.stop(start + duration + 0.05);
   }
@@ -94,7 +116,7 @@ export class Sfx {
       g.gain.setValueAtTime(0.0001, start);
       g.gain.linearRampToValueAtTime(0.18, start + 0.02);
       g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
-      o.connect(g).connect(ctx.destination);
+      o.connect(g).connect(this.getOutput());
       o.start(start);
       o.stop(start + dur + 0.05);
       start += 0.09;
@@ -124,7 +146,7 @@ export class Sfx {
       g.gain.setValueAtTime(0.0001, start + s.t);
       g.gain.linearRampToValueAtTime(Math.max(0.0001, s.v), start + s.t + 0.02);
       g.gain.exponentialRampToValueAtTime(0.0001, start + s.t + s.d);
-      o.connect(g).connect(ctx.destination);
+      o.connect(g).connect(this.getOutput());
       o.start(start + s.t);
       o.stop(start + s.t + s.d + 0.05);
     }
@@ -145,7 +167,7 @@ export class Sfx {
       g.gain.setValueAtTime(0.0001, start + i * 0.045);
       g.gain.linearRampToValueAtTime(0.16, start + i * 0.045 + 0.015);
       g.gain.exponentialRampToValueAtTime(0.0001, start + i * 0.045 + dur);
-      o.connect(g).connect(ctx.destination);
+      o.connect(g).connect(this.getOutput());
       o.start(start + i * 0.045);
       o.stop(start + i * 0.045 + dur + 0.03);
     }
